@@ -6,7 +6,8 @@ extension UserDefaultsStorageTests {
     struct CachingProvider {
         private static let instanceIDKey = "configdirector-sdk.instance-id"
         private static let clientSDKKeyDigest =
-            "cc677751b8441e282621773a9be4622b11cd5bcffce54caabdd19f60e07d556c"
+            "123b130936aac74303517cf354911163d0971d5eeae87566"
+                + "308ec1800904cd1371f564593069b60bd7f544850b9e9c48"
         private static let cachedValuesKey = "configdirector-sdk.cached-values." + clientSDKKeyDigest
 
         private func withDefaults<Outcome>(

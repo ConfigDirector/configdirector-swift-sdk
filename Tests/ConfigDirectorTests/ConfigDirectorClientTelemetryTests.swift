@@ -106,7 +106,7 @@ struct ConfigDirectorClientTelemetryTests {
 
         let evaluation = try #require(await firstReport(fixture, containing: "banner"))
         #expect(evaluation.event.evaluatedValue.value == nil)
-        #expect(evaluation.event.evaluatedValue.valueId == "5fN8d72HXaUK6VkcOwuKTN")
+        #expect(evaluation.event.evaluatedValue.valueId == "1IBxtswzgi8jnOLAD200nt")
     }
 
     @Test func attributesEvaluationsToTheContextTheyWereMadeAgainst() async throws {

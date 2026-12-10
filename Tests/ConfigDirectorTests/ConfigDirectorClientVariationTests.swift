@@ -253,10 +253,11 @@ struct ConfigDirectorClientVariationTests {
         #expect(reported.variationId == "variation-a")
     }
 
-    @Test func aValueKeptByAnEarlierVersionHasNoVariationAndIsStillServed() async throws {
+    @Test func aValueKeptOnTheDeviceWithoutAVariationIsServedWithNoVariation() async throws {
         let provider = RecordingCachingProvider(stored: """
         {"formatVersion":2,\
-        "clientSdkKeyDigest":"cc677751b8441e282621773a9be4622b11cd5bcffce54caabdd19f60e07d556c",\
+        "clientSdkKeyDigest":"123b130936aac74303517cf354911163d0971d5eeae87566\
+        308ec1800904cd1371f564593069b60bd7f544850b9e9c48",\
         "contextTag":{"contextKind":"user","contextId":"user-123"},"environmentId":"env","projectId":"proj",\
         "configs":{"copy":{"id":"copy","key":"copy","type":"string","value":"A","valueId":"value-a"}},\
         "receivedAt":1761000000000}

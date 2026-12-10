@@ -15,9 +15,9 @@ enum ValueID {
     /// inline can still be counted.
     ///
     /// Every ConfigDirector SDK derives the same id for the same value: the first `digestBytes` bytes
-    /// of its SHA-256 digest, in base62.
+    /// of its SHA-384 digest, in base62.
     static func make(for value: String) -> String {
-        base62(Array(SHA256.hash(data: Data(value.utf8)).prefix(digestBytes)))
+        base62(Array(SHA384.hash(data: Data(value.utf8)).prefix(digestBytes)))
     }
 
     private static func base62(_ bytes: [UInt8]) -> String {

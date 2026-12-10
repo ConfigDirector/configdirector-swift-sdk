@@ -8,6 +8,22 @@ version can be tagged. See [Releasing](CONTRIBUTING.md#releasing).
 
 ## [Unreleased]
 
+### Changed
+
+- The SDK now computes the ids it reports to ConfigDirector for in-code default values, and the
+  digest of the client SDK key it keeps with the values on the device, with SHA-384 instead of
+  SHA-256. The key the values are kept under in the app's `UserDefaults` changes with the digest.
+  The entry kept under the former key is neither read nor removed, so an app that starts without a
+  network on its first start after the upgrade serves in-code default values until it connects
+  once; an entry kept by a `CachingProvider` of your own carries the former digest and is removed
+  as unreadable, with the same effect. ConfigDirector resolves ids reported under either algorithm,
+  so nothing changes in what you call or in the values served.
+- `ConfigEvaluation.valueID` of a value served in offline mode or by the test client
+  (`ConfigDirectorTesting`) is now derived from the value's SHA-384 digest instead of its SHA-256
+  digest, so it differs from the id an earlier version gave the same value. The OpenFeature provider
+  reports this id as the variant of a value served without a variation, so that variant changes
+  too. A test that compares either with a fixed string needs the new id.
+
 ## [1.12.0] - 2026-11-25
 
 ### Changed

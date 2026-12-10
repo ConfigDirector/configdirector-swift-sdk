@@ -42,7 +42,8 @@ struct CachedValuesEntryTests {
         let written = try #require(provider.stored)
         #expect(!written.contains("sdk-key"))
         #expect(try provider.storedEntry()?.clientSdkKeyDigest
-            == "cc677751b8441e282621773a9be4622b11cd5bcffce54caabdd19f60e07d556c")
+            == "123b130936aac74303517cf354911163d0971d5eeae87566"
+            + "308ec1800904cd1371f564593069b60bd7f544850b9e9c48")
     }
 
     @Test func aContextWithoutAnIDIsTaggedWithTheInstanceID() async throws {

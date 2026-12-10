@@ -17,7 +17,7 @@ enum CachingPlan: Sendable {
             return .keepNothing
         }
 
-        let clientSDKKeyDigest = sha256HexDigest(of: clientSDKKey)
+        let clientSDKKeyDigest = sha384HexDigest(of: clientSDKKey)
         return .keepValues(CachedValuesStore(
             provider: caching.provider ?? UserDefaultsCachingProvider(
                 clientSDKKeyDigest: clientSDKKeyDigest,
@@ -29,8 +29,8 @@ enum CachingPlan: Sendable {
         ))
     }
 
-    private static func sha256HexDigest(of text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    private static func sha384HexDigest(of text: String) -> String {
+        SHA384.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 

@@ -74,7 +74,8 @@ struct ConfigDirectorClientCachingProviderTests {
         #expect(largeLimitProvider.writes.first?.utf8.count ?? 0 > 262_144)
         #expect(largeLimitProvider.removes == 0)
         #expect(UserDefaults.standard.object(forKey: "configdirector-sdk.cached-values."
-                + "cc677751b8441e282621773a9be4622b11cd5bcffce54caabdd19f60e07d556c") == nil)
+                + "123b130936aac74303517cf354911163d0971d5eeae87566"
+                + "308ec1800904cd1371f564593069b60bd7f544850b9e9c48") == nil)
     }
 
     @Test func aProviderThatThrowsOnReadLeavesTheEntryAndServesInCodeDefaults() async throws {

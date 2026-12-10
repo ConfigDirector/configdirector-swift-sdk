@@ -4,10 +4,13 @@ import Testing
 struct ValueIDTests {
     /// The ids the other ConfigDirector SDKs derive for the same values.
     @Test(arguments: [
-        ("", "6ve2WrOl3mnciB6WIL2fIa"),
-        ("hello", "1MoOW7eqAPjhZeoELVwO9G"),
-        (#"{"primaryColor":"blue","cornerRadius":8}"#, "0aJfn8fEPvzqgW7hj44nv0"),
-        (String(repeating: "a", count: 600), "5fN8d72HXaUK6VkcOwuKTN"),
+        ("hello", "2jbLiz7aDmQcrA8EuwSGIV"),
+        ("world", "510G6Y2s0lTVeSansn7khQ"),
+        ("42", "4MWzvhfJy9K7HJY1IKHSl4"),
+        ("", "1iyAr03mEvQQNyxDk93bYY"),
+        ("no", "0zj3oDvfmbUyN1CHCVyEBc"),
+        (#"{"primaryColor":"blue","cornerRadius":8}"#, "6pxxXxuvdVkvNfxZvDq0FO"),
+        (String(repeating: "a", count: 600), "1IBxtswzgi8jnOLAD200nt"),
     ])
     func derivesTheSameIdEveryOtherSDKDerives(value: String, expected: String) {
         #expect(ValueID.make(for: value) == expected)
