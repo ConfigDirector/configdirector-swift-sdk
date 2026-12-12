@@ -77,18 +77,7 @@ final class HTTPEventReporter: EventReporter {
 
         let body: Data
         do {
-            body = try JSONEncoder.forTelemetryReports().encode(TelemetryPayload(
-                clientSDKKey: clientSDKKey,
-                instanceID: instanceID,
-                metaContext: metaContext,
-                context: report.context,
-                discreteEvents: .init(trackedEvents: report.trackedEvents),
-                aggregatedEvents: .init(
-                    evaluatedConfig: aggregatedEvaluations,
-                    invalidContext: report.invalidContextSubmissions
-                ),
-                droppedEvents: .init(evaluatedConfig: report.snapshot.droppedCount)
-            ))
+            body = try boundedBody(of: report, holding: aggregatedEvaluations)
         } catch {
             logger.warn("[EventReporter] Error encoding telemetry data", error: error)
             return .failed
@@ -103,6 +92,33 @@ final class HTTPEventReporter: EventReporter {
 
     func close() {
         state.withLock { $0.isStopped = true }
+    }
+
+    private func boundedBody(
+        of report: EventReport,
+        holding aggregatedEvaluations: [AggregatedEvent<EvaluatedConfigEvent>]
+    ) throws -> Data {
+        let boundedReport = try TelemetryReportSizeLimit.boundedReport(
+            holding: aggregatedEvaluations,
+            evaluationsDroppedByTheQueue: report.snapshot.droppedCount,
+            writer: EventReportWriter(
+                clientSDKKey: clientSDKKey,
+                instanceID: instanceID,
+                metaContext: metaContext,
+                report: report
+            )
+        )
+
+        switch boundedReport {
+        case let .whole(body):
+            return body
+        case let .entriesLeftOut(body, evaluationsLeftOut):
+            logger.warn("""
+            [EventReporter] The telemetry report reached the telemetry report size limit of \
+            \(TelemetryReportSizeLimit.bytes) bytes. \(evaluationsLeftOut) evaluations were not reported.
+            """)
+            return body
+        }
     }
 
     private func send(_ body: Data) async -> ReportOutcome {
@@ -142,6 +158,36 @@ final class HTTPEventReporter: EventReporter {
         default:
             return .failed
         }
+    }
+}
+
+private struct EventReportWriter: TelemetryReportWriter {
+    let encoder = JSONEncoder.forTelemetryReports()
+    let clientSDKKey: String
+    let instanceID: String
+    let metaContext: SDKMetaContext
+    let report: EventReport
+
+    func json(of evaluation: AggregatedEvent<EvaluatedConfigEvent>) throws -> Data {
+        try encoder.encode(evaluation)
+    }
+
+    func body(
+        holding evaluations: [AggregatedEvent<EvaluatedConfigEvent>],
+        evaluationsDropped: Int
+    ) throws -> Data {
+        try encoder.encode(TelemetryPayload(
+            clientSDKKey: clientSDKKey,
+            instanceID: instanceID,
+            metaContext: metaContext,
+            context: report.context,
+            discreteEvents: .init(trackedEvents: report.trackedEvents),
+            aggregatedEvents: .init(
+                evaluatedConfig: evaluations,
+                invalidContext: report.invalidContextSubmissions
+            ),
+            droppedEvents: .init(evaluatedConfig: evaluationsDropped)
+        ))
     }
 }
 

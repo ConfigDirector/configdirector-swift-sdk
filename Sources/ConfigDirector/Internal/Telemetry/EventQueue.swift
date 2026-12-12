@@ -13,14 +13,20 @@ struct EventQueueSnapshot<Event: Sendable>: Sendable {
 
 extension EventQueueSnapshot where Event: Hashable {
     func aggregated() -> [AggregatedEvent<Event>] {
-        var counts: [Event: Int] = [:]
+        var entries: [AggregatedEvent<Event>] = []
+        var entryIndexByEvent: [Event: Int] = [:]
         for event in events {
-            counts[event, default: 0] += 1
+            if let entryIndex = entryIndexByEvent[event] {
+                entries[entryIndex].count += 1
+            } else {
+                entryIndexByEvent[event] = entries.count
+                entries.append(
+                    AggregatedEvent(startTime: startTime, endTime: endTime, count: 1, event: event)
+                )
+            }
         }
 
-        return counts.map { event, count in
-            AggregatedEvent(startTime: startTime, endTime: endTime, count: count, event: event)
-        }
+        return entries
     }
 }
 

@@ -23,6 +23,12 @@ version can be tagged. See [Releasing](CONTRIBUTING.md#releasing).
   digest, so it differs from the id an earlier version gave the same value. The OpenFeature provider
   reports this id as the variant of a value served without a variation, so that variant changes
   too. A test that compares either with a fixed string needs the new id.
+- A telemetry report is now bounded at 10,485,760 bytes, the most ConfigDirector accepts, the same
+  way the other ConfigDirector SDKs bound their reports: a report fills up with the tracked events
+  first, then the evaluations, and the evaluations that do not fit are dropped at that flush and
+  counted in the report's dropped counts, with one warning per report naming how many were left out.
+  A report of this SDK holds at most 1,000 tracked events and 1,000 evaluations, so in practice it
+  stays under the limit and is sent as before; the bound is a safeguard.
 
 ## [1.12.0] - 2026-11-25
 

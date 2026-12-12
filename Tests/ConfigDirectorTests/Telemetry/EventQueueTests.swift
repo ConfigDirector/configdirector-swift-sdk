@@ -77,6 +77,20 @@ struct EventQueueTests {
         #expect(aggregated.allSatisfy { $0.endTime == snapshot.endTime })
     }
 
+    @Test func aggregatesInTheOrderEachEventWasFirstCollected() {
+        let queue = EventQueue<String>()
+        for event in ["m", "c", "x", "a", "c", "q", "b", "m", "z", "e", "k", "d", "y", "f", "w", "g"] {
+            queue.push(event)
+        }
+
+        let aggregated = queue.takeSnapshot().aggregated()
+
+        #expect(aggregated.map(\.event) == [
+            "m", "c", "x", "a", "q", "b", "z", "e", "k", "d", "y", "f", "w", "g",
+        ])
+        #expect(aggregated.map(\.count) == [2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    }
+
     @Test func aggregatingNothingProducesNothing() {
         #expect(EventQueue<String>().takeSnapshot().aggregated().isEmpty)
     }
