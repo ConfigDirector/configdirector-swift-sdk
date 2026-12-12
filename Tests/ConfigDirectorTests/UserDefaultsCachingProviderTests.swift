@@ -145,9 +145,9 @@ extension UserDefaultsStorageTests {
                     from: Data(#require(defaults.string(forKey: Self.cachedValuesKey)).utf8)
                 )
                 #expect(entry.contextTag.anonymousInstanceId == instanceID)
-                #expect(Set(defaults.dictionaryRepresentation().keys
-                        .filter { $0.hasPrefix("configdirector-sdk") })
-                    == [Self.instanceIDKey, Self.cachedValuesKey])
+                let storedKeys = defaults.dictionaryRepresentation().keys
+                let sdkKeys = Set(storedKeys.filter { $0.hasPrefix("configdirector-sdk") })
+                #expect(sdkKeys == [Self.instanceIDKey, Self.cachedValuesKey])
             }
         }
 
