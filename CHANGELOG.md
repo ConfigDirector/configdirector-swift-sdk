@@ -8,6 +8,8 @@ version can be tagged. See [Releasing](CONTRIBUTING.md#releasing).
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-15
+
 ### Changed
 
 - The SDK now computes the ids it reports to ConfigDirector for in-code default values, and the
