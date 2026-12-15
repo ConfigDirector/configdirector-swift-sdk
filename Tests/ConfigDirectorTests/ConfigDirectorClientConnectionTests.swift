@@ -147,8 +147,7 @@ struct ConfigDirectorClientConnectionTests {
         await client.initialize(context: ConfigDirectorContext(id: "user-123"))
 
         #expect(client.isReady == false)
-        #expect(client.context == nil)
-        #expect(fixture.streamRequests.count == 1, "an invalid SDK key must not be retried")
+        #expect(client.value(for: "dark-mode", default: false) == false)
     }
 
     @Test func pauseNetworkDisconnectsAndResumeReconnects() async throws {
@@ -204,7 +203,7 @@ struct ConfigDirectorClientConnectionTests {
         #expect(fixture.streamDisconnections == 1)
     }
 
-    @Test func pollingModeReportsEveryUpdateAsFailedAfterAnUnrecoverableError() async throws {
+    @Test func pollingModeSendsARequestAtOnceForAContextUpdateAfterARejectedPoll() async throws {
         let fixture = ClientFixture()
         let logger = RecordingLogger()
         fixture.servePolling(servedConfigSet)
@@ -217,10 +216,11 @@ struct ConfigDirectorClientConnectionTests {
         await client.updateContext(ConfigDirectorContext(id: "rejected"))
         await client.updateContext(ConfigDirectorContext(id: "after"))
 
-        #expect(client.context?.id == "before")
-        #expect(logger.messages.filter { $0.contains("An error occurred during context update") }.count == 2)
-        #expect(logger.messages.contains { $0.contains("keep retrying") } == false)
-        #expect(fixture.pollRequests.count == 2)
+        #expect(client.context?.id == "after")
+        #expect(client.isReady)
+        #expect(logger.errors == ["The connection was rejected"])
+        let sentContextIDs = fixture.pollRequests.compactMap { $0.payload?.givenContext.id }
+        #expect(sentContextIDs == ["before", "rejected", "after"])
     }
 
     @Test func keepsTheBaseURLPathWhenItHasNoTrailingSlash() async throws {

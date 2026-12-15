@@ -42,6 +42,7 @@ final class ClientFixture: Sendable {
         caching: CachingOptions = CachingOptions(enabled: false),
         lifecycle: (any AppLifecycleObserver)? = nil,
         telemetryFlushInterval: TimeInterval = 0.05,
+        telemetrySleeper: any Sleeper = RealTimeSleeper(),
         logger: any ConfigDirectorLogger = ConsoleLogger(level: .off),
         identity: SDKIdentity = .swiftClientSDK,
         makeClientSession: ()
@@ -78,7 +79,9 @@ final class ClientFixture: Sendable {
             ),
             telemetryOptions: TelemetryOptions(
                 flushInterval: telemetryFlushInterval,
-                initialFlushDelay: telemetryFlushInterval
+                initialFlushDelay: telemetryFlushInterval,
+                sleeper: telemetrySleeper,
+                randomFraction: { randomFractionOfTheShortestWait }
             ),
             makeTelemetry: makeTelemetry,
             makeTransport: makeTransport
@@ -220,6 +223,7 @@ final class RecordingLogger: ConfigDirectorLogger {
     private struct Entry {
         var level: ConfigDirectorLogLevel
         var message: String
+        var errorDescription: String?
     }
 
     let level = ConfigDirectorLogLevel.debug
@@ -238,8 +242,18 @@ final class RecordingLogger: ConfigDirectorLogger {
         entries.withLock { $0.filter { $0.level == .error }.map(\.message) }
     }
 
-    func log(_ level: ConfigDirectorLogLevel, message: String, error _: (any Error)?) {
-        entries.withLock { $0.append(Entry(level: level, message: message)) }
+    var errorLines: [String] {
+        entries.withLock { entries in
+            entries.filter { $0.level == .error }.map { entry in
+                entry.errorDescription.map { "\(entry.message): \($0)" } ?? entry.message
+            }
+        }
+    }
+
+    func log(_ level: ConfigDirectorLogLevel, message: String, error: (any Error)?) {
+        entries.withLock {
+            $0.append(Entry(level: level, message: message, errorDescription: error?.localizedDescription))
+        }
     }
 }
 
@@ -251,10 +265,17 @@ func transportPolling(every interval: TimeInterval) -> TransportFactory {
     }
 }
 
-func transportRetrying(after delay: TimeInterval) -> TransportFactory {
+func transportWaiting(
+    on sleeper: any Sleeper,
+    pollingEvery interval: TimeInterval? = nil
+) -> TransportFactory {
     { mode, options, onConfigSet in
         var options = options
-        options.retryDelay = { _ in delay }
+        options.sleeper = sleeper
+        options.randomFraction = { randomFractionOfTheShortestWait }
+        if let interval {
+            options.pollingInterval = interval
+        }
         return ConfigDirectorClient.makeTransport(mode: mode, options: options, onConfigSet: onConfigSet)
     }
 }

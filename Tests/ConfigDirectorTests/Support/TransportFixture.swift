@@ -8,14 +8,17 @@ final class TransportFixture: Sendable {
     let endpoint: URL
 
     private let configSets = Locked<[ConfigSet]>([])
+    private let rejections = Locked<[ConfigDirectorError]>([])
 
     init(
         path: String,
         pollingInterval: TimeInterval = 60,
-        retryDelay: @escaping @Sendable (Int) -> TimeInterval = { _ in 0.01 }
+        sleeper: any Sleeper = RealTimeSleeper(),
+        randomFraction: Double? = nil,
+        logger: any ConfigDirectorLogger = ConsoleLogger(level: .off)
     ) {
         let baseURL = URL(string: "https://example.test/\(UUID().uuidString)/")!
-        options = TransportOptions(
+        var options = TransportOptions(
             clientSDKKey: "test-key",
             baseURL: baseURL,
             metaContext: SDKMetaContext(
@@ -26,11 +29,15 @@ final class TransportFixture: Sendable {
                 userAgent: "iOS"
             ),
             clientSession: ClientSession(instanceID: "instance-1", ephemeral: false),
-            logger: ConsoleLogger(level: .off),
+            logger: logger,
             pollingInterval: pollingInterval,
             session: StubURLProtocol.makeSession(),
-            retryDelay: retryDelay
+            sleeper: sleeper
         )
+        if let randomFraction {
+            options.randomFraction = { randomFraction }
+        }
+        self.options = options
         endpoint = options.endpoint(path)
     }
 
@@ -40,6 +47,16 @@ final class TransportFixture: Sendable {
 
     var received: [ConfigSet] {
         configSets.withLock { $0 }
+    }
+
+    var reportedRejections: [ConfigDirectorError] {
+        rejections.withLock { $0 }
+    }
+
+    func recordRejections(reportedBy transport: any Transport) {
+        transport.reportConnectionRejections { [rejections] rejection in
+            rejections.withLock { $0.append(rejection) }
+        }
     }
 
     var recorded: [StubURLProtocol.RecordedRequest] {

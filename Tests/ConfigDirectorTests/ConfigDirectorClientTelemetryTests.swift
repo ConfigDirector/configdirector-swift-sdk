@@ -203,7 +203,7 @@ struct ConfigDirectorClientTelemetryTests {
         #expect(client.isReady)
     }
 
-    @Test func stopsCollectingOnceTheServerRejectsAReport() async throws {
+    @Test func sendsNothingDuringThePauseAfterTheServerRejectsAReport() async throws {
         let fixture = ClientFixture(telemetryStatus: 401)
         fixture.serveStream(servedConfigSet)
         let client = try fixture.makeClient()
@@ -218,6 +218,32 @@ struct ConfigDirectorClientTelemetryTests {
         }
 
         await settle(0.4)
-        #expect(fixture.telemetryRequests.count == 1, "an invalid SDK key must not be retried")
+        #expect(fixture.telemetryRequests.count == 1)
+    }
+
+    @Test func reportsAgainOneFlushIntervalAfterThePauseThatFollowsARejectedReport() async throws {
+        let fixture = ClientFixture(telemetryStatus: nil)
+        StubURLProtocol.enqueue(
+            [.json("{}", statusCode: 401), .json("{}", statusCode: 202)],
+            for: fixture.telemetryURL
+        )
+        fixture.serveStream(servedConfigSet)
+        let sleeper = ManualSleeper()
+        let client = try fixture.makeClient(telemetryFlushInterval: 20, telemetrySleeper: sleeper)
+        defer { client.close() }
+        await client.initialize()
+        _ = client.value(for: "dark-mode", default: false)
+        #expect(await sleeper.letTheNextPendingWaitElapse())
+        #expect(await waitUntil { sleeper.requestedWaits.last == 30 })
+
+        #expect(await sleeper.letTheNextPendingWaitElapse())
+        #expect(await waitUntil { sleeper.requestedWaits.suffix(2) == [30, 20] })
+        _ = client.value(for: "welcome-message", default: "")
+        #expect(await sleeper.letTheNextPendingWaitElapse())
+
+        #expect(await waitUntil { fixture.telemetryRequests.count == 2 })
+        let evaluatedKeys = fixture.telemetryReports()
+            .map { $0.aggregatedEvents.evaluatedConfig.map(\.event.key) }
+        #expect(evaluatedKeys == [["dark-mode"], ["welcome-message"]])
     }
 }

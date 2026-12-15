@@ -17,6 +17,8 @@ struct OfflineTransport: Transport {
         onConfigSet(configSet)
     }
 
+    func reportConnectionRejections(to _: @escaping ConnectionRejectionHandler) {}
+
     func disconnect() {}
 
     func close() {}

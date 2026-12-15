@@ -81,32 +81,4 @@ struct TransportOptionsTests {
         #expect(fields["instanceId"] as? String == "instance-1")
         #expect(fields.keys.contains("ephemeral") == false)
     }
-
-    @Test(arguments: [
-        (1, 1.0 ... 2.0),
-        (2, 2.0 ... 4.0),
-        (9, 256.0 ... 512.0),
-        (10, 256.0 ... 512.0),
-        (100, 256.0 ... 512.0),
-    ])
-    func backsOffExponentiallyUpToACapOfUnderTenMinutes(attempt: Int, expected: ClosedRange<TimeInterval>) {
-        let delay = TransportOptions.exponentialRetryDelay
-
-        for _ in 0 ..< 100 {
-            #expect(expected.contains(delay(attempt)))
-        }
-    }
-
-    @Test func spreadsReconnectsOutWithJitter() {
-        let delay = TransportOptions.exponentialRetryDelay
-
-        let samples = Set((0 ..< 100).map { _ in delay(5) })
-
-        #expect(samples.count > 1, "every client would reconnect at the same instant")
-    }
-
-    @Test(arguments: [(200, false), (399, false), (400, true), (429, false), (499, true), (500, false)])
-    func treatsOnlyClientErrorsAsUnrecoverable(status: Int, isFatal: Bool) {
-        #expect(status.isFatalHTTPStatus == isFatal)
-    }
 }

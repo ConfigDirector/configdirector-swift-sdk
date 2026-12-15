@@ -10,6 +10,8 @@ struct TelemetryOptions: Sendable {
     var flushInterval: TimeInterval = 30
     var initialFlushDelay: TimeInterval = 5
     var queueLimit = 1000
+    var sleeper: any Sleeper = RealTimeSleeper()
+    var randomFraction: @Sendable () -> Double = { Double.random(in: 0 ..< 1) }
 }
 
 /// Collects what the SDK reports back to ConfigDirector.
@@ -45,8 +47,50 @@ final class TelemetryEventCollector: TelemetryClient {
     private struct State {
         var context: ConfigDirectorContext?
         var timer: Task<Void, Never>?
-        var isCollecting = true
+        var isPausedAfterARejectedReport = false
+        var rejectedReportsInARow = 0
         var isClosed = false
+
+        var isCollecting: Bool {
+            !isClosed && !isPausedAfterARejectedReport
+        }
+    }
+
+    private enum FlushOutcome {
+        case accepted
+        case nothingToReport
+        case anotherFailure
+        case pausedAfterARejectedReport(status: Int, pause: TelemetryPause)
+        case rejectedAfterClose(status: Int)
+        case answeredAfterClose
+
+        static func ofAReport(
+            _ reportOutcome: ReportOutcome,
+            isClosed: Bool,
+            rejectedReportsInARowBefore: Int,
+            randomFraction: Double
+        ) -> FlushOutcome {
+            switch (reportOutcome, isClosed) {
+            case let (.rejected(status), true):
+                .rejectedAfterClose(status: status)
+            case (_, true):
+                .answeredAfterClose
+            case (.accepted, false):
+                .accepted
+            case (.nothingToReport, false):
+                .nothingToReport
+            case (.anotherFailure, false):
+                .anotherFailure
+            case let (.rejected(status), false):
+                .pausedAfterARejectedReport(
+                    status: status,
+                    pause: TelemetryPause.afterARejectedReport(
+                        rejectedReportsInARowBefore: rejectedReportsInARowBefore,
+                        randomFraction: randomFraction
+                    )
+                )
+            }
+        }
     }
 
     private let reporter: any EventReporter
@@ -108,21 +152,20 @@ final class TelemetryEventCollector: TelemetryClient {
         state.withLock { $0.context = context }
         Task { [self] in await enqueueReport(pending) }
 
-        restartTimer()
+        startTimer(after: options.flushInterval)
     }
 
     func flush() async {
-        guard !state.withLock({ $0.isClosed }) else { return }
+        guard state.withLock({ $0.isCollecting }) else { return }
 
         await enqueueReport(takeReport())
-        restartTimer()
+        startTimer(after: options.flushInterval)
     }
 
     func close() {
         let timer = state.withLock { state -> Task<Void, Never>? in
             guard !state.isClosed else { return nil }
             state.isClosed = true
-            state.isCollecting = false
             let running = state.timer
             state.timer = nil
             return running
@@ -156,26 +199,71 @@ final class TelemetryEventCollector: TelemetryClient {
     }
 
     private func send(_ report: EventReport) async {
-        if await reporter.report(report) == .failedFatally {
-            stopCollecting()
+        guard !state.withLock({ $0.isPausedAfterARejectedReport }) else { return }
+
+        let reportOutcome = await reporter.report(report)
+        let randomFraction = options.randomFraction()
+        let (flushOutcome, timerToCancel) = state.withLock { state -> (FlushOutcome, Task<Void, Never>?) in
+            let flushOutcome = FlushOutcome.ofAReport(
+                reportOutcome,
+                isClosed: state.isClosed,
+                rejectedReportsInARowBefore: state.rejectedReportsInARow,
+                randomFraction: randomFraction
+            )
+            switch flushOutcome {
+            case .accepted:
+                state.rejectedReportsInARow = 0
+                return (flushOutcome, nil)
+            case let .pausedAfterARejectedReport(_, pause):
+                state.rejectedReportsInARow = pause.rejectedReportsInARow
+                state.isPausedAfterARejectedReport = true
+                let running = state.timer
+                state.timer = nil
+                return (flushOutcome, running)
+            case .nothingToReport, .anotherFailure, .rejectedAfterClose, .answeredAfterClose:
+                return (flushOutcome, nil)
+            }
+        }
+        timerToCancel?.cancel()
+
+        switch flushOutcome {
+        case .accepted, .nothingToReport, .anotherFailure, .answeredAfterClose:
+            break
+        case let .pausedAfterARejectedReport(status, pause):
+            discardCollectedEvents()
+            logger.warn("""
+            [TelemetryEventCollector] A telemetry report was rejected with status \(status). Telemetry is \
+            paused for \(waitInWords(pause.duration)).
+            """)
+            collectAgain(after: pause.duration)
+        case let .rejectedAfterClose(status):
+            logger.warn("[TelemetryEventCollector] A telemetry report was rejected with status \(status).")
         }
     }
 
-    private func stopCollecting() {
-        let timer = state.withLock { state -> Task<Void, Never>? in
-            state.isCollecting = false
+    private func collectAgain(after pause: TimeInterval) {
+        let sleeper = options.sleeper
+        let collectingAgain = Task { [weak self] in
+            guard await (try? sleeper.sleep(seconds: pause)) != nil, let self else { return }
+
+            let isCollectingAgain = state.withLock { state -> Bool in
+                guard !state.isClosed else { return false }
+                state.isPausedAfterARejectedReport = false
+                return true
+            }
+            guard isCollectingAgain else { return }
+
+            discardCollectedEvents()
+            startTimer(after: options.flushInterval)
+        }
+
+        let timerToCancel = state.withLock { state -> Task<Void, Never>? in
+            guard !state.isClosed else { return collectingAgain }
             let running = state.timer
-            state.timer = nil
+            state.timer = collectingAgain
             return running
         }
-        timer?.cancel()
-
-        discardCollectedEvents()
-        reporter.close()
-        logger.warn("""
-        [TelemetryEventCollector] Received a fatal error while reporting telemetry. No longer \
-        collecting events.
-        """)
+        timerToCancel?.cancel()
     }
 
     private func discardCollectedEvents() {
@@ -184,23 +272,24 @@ final class TelemetryEventCollector: TelemetryClient {
         trackedEvents.clear()
     }
 
-    private func restartTimer() {
-        guard state.withLock({ $0.isCollecting && !$0.isClosed }) else { return }
-        startTimer(after: options.flushInterval)
-    }
-
     private func startTimer(after delay: TimeInterval) {
+        let sleeper = options.sleeper
         let timer = Task { [weak self] in
             var next = delay
             while !Task.isCancelled {
-                let slept: Void? = try? await Task.sleep(seconds: next)
-                guard slept != nil, let self else { return }
+                guard await (try? sleeper.sleep(seconds: next)) != nil, let self else { return }
 
                 await enqueueReport(takeReport())
                 next = options.flushInterval
             }
         }
 
-        state.exchange(\.timer, with: timer)?.cancel()
+        let timerToCancel = state.withLock { state -> Task<Void, Never>? in
+            guard state.isCollecting else { return timer }
+            let running = state.timer
+            state.timer = timer
+            return running
+        }
+        timerToCancel?.cancel()
     }
 }

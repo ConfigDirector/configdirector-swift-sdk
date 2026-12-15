@@ -24,6 +24,7 @@ struct ConfigDirectorClientPollingIntervalTests {
             timeout _: TimeInterval,
             reason _: ConnectReason
         ) async throws {}
+        func reportConnectionRejections(to _: @escaping ConnectionRejectionHandler) {}
         func disconnect() {}
         func close() {}
     }

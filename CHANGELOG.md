@@ -29,6 +29,39 @@ version can be tagged. See [Releasing](CONTRIBUTING.md#releasing).
   counted in the report's dropped counts, with one warning per report naming how many were left out.
   A report of this SDK holds at most 1,000 tracked events and 1,000 evaluations, so in practice it
   stays under the limit and is sent as before; the bound is a safeguard.
+- A streaming connection or a poll that ConfigDirector rejects, meaning it answers with a 4xx status
+  other than 429 such as a 401 for a client SDK key it does not accept or a 404, no longer ends the
+  connection for the life of the client. The client now keeps retrying on a rejection schedule whose
+  steps are 1, 2, 4, 8, 16 and 32 minutes, then 60 minutes every time, counted by the rejections in a
+  row, and it starts over at the first step once a connection or a poll succeeds. Each wait is a
+  random length between half its step and the whole step. In polling mode the next poll after a
+  rejected one waits the longer of the polling interval and the rejection wait, and polling returns to
+  its interval once a poll is accepted. When a retry is accepted the client becomes ready and
+  `ClientEvent.ready` is published, so an app recovers without a restart once the cause is repaired.
+- The first rejection in a row is reported as before: `initialize(context:)` returns at once with the
+  client not ready, `isInitializing` turns `false`, and an error is logged. The logged error now
+  names the status and the next wait, for example 'The connection was rejected: Connection failed
+  with status: 401. The client will try again in 45 seconds. (HTTP 401)'; in polling mode it still
+  carries ConfigDirector's answer in parentheses after the status. Each later rejection in a row logs
+  one warning naming the next wait; a rejection that follows a successful connection is reported in
+  full again. Calling `initialize(context:)` again, `updateContext(_:)` or `resumeNetwork()` tries at
+  once, and a rejection of that attempt is reported in full and counts as the next rejection in a row.
+- A rejected `initialize(context:)` or `updateContext(_:)` now takes its context on, as a call that
+  timed out already takes it on: `context` returns the new context, `ClientEvent.contextUpdated` is
+  published, and the retries and `resumeNetwork()` carry it. Before, the client kept the previous
+  context.
+- The warning logged when `initialize(context:)` or `updateContext(_:)` times out now reads 'The
+  client will continue to retry. Configs will return the default value until the connection
+  succeeds.', where it said the client would retry as long as no fatal errors were detected.
+- A telemetry report that ConfigDirector rejects, meaning it answers with a 4xx status other than 413
+  and 429, no longer ends telemetry for the life of the client. The client now pauses telemetry for
+  the wait of the same schedule, counted by the rejected reports in a row: it discards the telemetry
+  it holds, collects and sends nothing during the pause, then collects again and reports one flush
+  interval after the pause ends. The count starts over once a report is accepted. Evaluations and
+  tracked events during a pause are not reported and are not counted as dropped. Each rejected report
+  logs one warning naming the pause, for example 'A telemetry report was rejected with status 401.
+  Telemetry is paused for 45 seconds.' A report rejected while the client is closing logs the warning
+  without a pause.
 
 ## [1.12.0] - 2026-11-25
 

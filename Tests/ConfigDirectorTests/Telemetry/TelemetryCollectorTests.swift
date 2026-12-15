@@ -2,43 +2,6 @@
 import Foundation
 import Testing
 
-/// Records what it was asked to report, and whether any of that work landed on the main thread.
-private final class RecordingReporter: EventReporter, Sendable {
-    private struct State {
-        var reports: [EventReport] = []
-        var sawMainThread = false
-        var outcome = ReportOutcome.succeeded
-    }
-
-    private let state = Locked(State())
-
-    var reports: [EventReport] {
-        state.withLock { $0.reports }
-    }
-
-    var sawMainThread: Bool {
-        state.withLock { $0.sawMainThread }
-    }
-
-    func failFatally() {
-        state.withLock { $0.outcome = .failedFatally }
-    }
-
-    func report(_ report: EventReport) async -> ReportOutcome {
-        // Compaction and aggregation happen inside the real reporter, so this is the thread they run
-        // on there too.
-        _ = report.snapshot.events.map { $0.compacted() }
-
-        return state.withLock { state in
-            state.reports.append(report)
-            state.sawMainThread = state.sawMainThread || Thread.isMainThread
-            return state.outcome
-        }
-    }
-
-    func close() {}
-}
-
 struct TelemetryCollectorTests {
     private func makeEvent(key: String = "dark-mode") -> EvaluatedConfigEvent {
         EvaluatedConfigEvent(
@@ -99,9 +62,9 @@ struct TelemetryCollectorTests {
         #expect(reporter.reports.isEmpty)
     }
 
-    @Test func stopsCollectingAfterAFatalReport() async {
+    @Test func sendsNothingDuringThePauseAfterARejectedReport() async {
         let reporter = RecordingReporter()
-        reporter.failFatally()
+        reporter.reject(status: 401)
         let collector = makeCollector(reporter)
         defer { collector.close() }
 
@@ -137,9 +100,9 @@ struct TelemetryCollectorTests {
         #expect(collector.pendingEventCount == 0, "events piled up with nothing left to report them")
     }
 
-    @Test func collectsNothingAfterAFatalReport() async {
+    @Test func collectsNothingDuringThePauseAfterARejectedReport() async {
         let reporter = RecordingReporter()
-        reporter.failFatally()
+        reporter.reject(status: 401)
         let collector = makeCollector(reporter)
         defer { collector.close() }
 
@@ -201,9 +164,9 @@ struct TelemetryCollectorTests {
         #expect(secondReport?.first?.count == 1)
     }
 
-    @Test func collectsNoInvalidContextSubmissionsAfterAFatalReport() async {
+    @Test func collectsNoInvalidContextSubmissionsDuringThePauseAfterARejectedReport() async {
         let reporter = RecordingReporter()
-        reporter.failFatally()
+        reporter.reject(status: 401)
         let collector = makeCollector(reporter)
         defer { collector.close() }
         collector.evaluatedConfig(makeEvent())

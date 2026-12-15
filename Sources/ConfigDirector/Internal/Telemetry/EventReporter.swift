@@ -12,11 +12,19 @@ struct EventReport: Sendable {
 }
 
 enum ReportOutcome: Sendable, Equatable {
-    case succeeded
-    case failed
+    case accepted
+    case nothingToReport
+    case rejected(status: Int)
+    case anotherFailure
 
-    /// The server rejected the report in a way retrying cannot fix, so nothing more should be sent.
-    case failedFatally
+    static let reportTooLargeStatus = 413
+
+    static func ofAnAnsweredReport(status: Int) -> ReportOutcome {
+        if status.isRejectionStatus, status != reportTooLargeStatus {
+            return .rejected(status: status)
+        }
+        return (200 ..< 300).contains(status) ? .accepted : .anotherFailure
+    }
 }
 
 /// Turns collected events into a report the ConfigDirector server accepts, and sends it.
@@ -33,8 +41,6 @@ final class HTTPEventReporter: EventReporter {
     private struct State {
         var isStopped = false
     }
-
-    private static let reportTooLargeStatus = 413
 
     private let clientSDKKey: String
     private let instanceID: String
@@ -64,8 +70,8 @@ final class HTTPEventReporter: EventReporter {
     }
 
     func report(_ report: EventReport) async -> ReportOutcome {
-        guard !state.withLock({ $0.isStopped }) else { return .failedFatally }
-        guard !report.isEmpty else { return .succeeded }
+        guard !state.withLock({ $0.isStopped }) else { return .anotherFailure }
+        guard !report.isEmpty else { return .nothingToReport }
 
         let compactedEvaluations = EventQueueSnapshot(
             startTime: report.snapshot.startTime,
@@ -80,14 +86,10 @@ final class HTTPEventReporter: EventReporter {
             body = try boundedBody(of: report, holding: aggregatedEvaluations)
         } catch {
             logger.warn("[EventReporter] Error encoding telemetry data", error: error)
-            return .failed
+            return .anotherFailure
         }
 
-        let outcome = await send(body)
-        if outcome == .failedFatally {
-            state.withLock { $0.isStopped = true }
-        }
-        return outcome
+        return await send(body)
     }
 
     func close() {
@@ -132,32 +134,21 @@ final class HTTPEventReporter: EventReporter {
             (_, response) = try await session.data(for: request)
         } catch let error as URLError where error.code == .timedOut {
             logger.warn("[EventReporter] Timed out after \(timeout)s sending telemetry data.")
-            return .failed
+            return .anotherFailure
         } catch {
             logger.warn("[EventReporter] Error attempting to send telemetry data", error: error)
-            return .failed
+            return .anotherFailure
         }
 
-        guard let status = (response as? HTTPURLResponse)?.statusCode else { return .failed }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { return .anotherFailure }
 
-        switch status {
-        case 200 ..< 300:
-            return .succeeded
-        case Self.reportTooLargeStatus:
+        if status == ReportOutcome.reportTooLargeStatus {
             logger.warn("""
             [EventReporter] The telemetry endpoint responded with status \(status). The events in \
             this report were discarded.
             """)
-            return .failed
-        case _ where status.isFatalHTTPStatus:
-            logger.warn("""
-            [EventReporter] Received a fatal status response (\(status)) from the telemetry endpoint. \
-            No more telemetry data will be sent.
-            """)
-            return .failedFatally
-        default:
-            return .failed
         }
+        return .ofAnAnsweredReport(status: status)
     }
 }
 

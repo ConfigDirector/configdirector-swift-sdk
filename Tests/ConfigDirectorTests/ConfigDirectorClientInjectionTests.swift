@@ -36,6 +36,10 @@ struct ConfigDirectorClientInjectionTests {
             try await inner.connect(context: context, timeout: timeout, reason: reason)
         }
 
+        func reportConnectionRejections(to report: @escaping ConnectionRejectionHandler) {
+            inner.reportConnectionRejections(to: report)
+        }
+
         func disconnect() {
             inner.disconnect()
         }

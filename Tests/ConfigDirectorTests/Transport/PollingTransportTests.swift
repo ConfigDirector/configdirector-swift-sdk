@@ -77,63 +77,63 @@ struct PollingTransportTests {
         #expect(fixture.recorded.last?.payload?.lastUpdateTimestamp == nil)
     }
 
-    @Test func throwsAndStopsPollingWhenTheServerRejectsTheRequest() async throws {
-        let (fixture, transport) = makeTransport(pollingInterval: 0.05)
+    @Test func throwsARejectionNamingTheStatusTheAnswerAndTheNextWait() async throws {
+        let fixture = TransportFixture(
+            path: "client/polling/v1",
+            sleeper: ManualSleeper(),
+            randomFraction: randomFractionOfTheShortestWait
+        )
+        let transport = PollingTransport(options: fixture.options, onConfigSet: fixture.onConfigSet)
         defer { transport.close() }
         fixture.enqueue(.json("invalid client sdk key", statusCode: 401))
+        fixture.recordRejections(reportedBy: transport)
 
-        let error = await #expect(throws: ConfigDirectorError.self) {
+        await #expect(throws: RetriedConnectionRejectionError.self) {
             try await transport.connect(context: ConfigDirectorContext(), timeout: 1)
         }
 
-        guard case let .connectionFailed(message, statusCode) = try #require(error) else {
-            Issue.record("expected a connection failure, got \(String(describing: error))")
-            return
-        }
-        #expect(statusCode == 401)
-        #expect(message.contains("invalid client sdk key"))
-
-        await settle(0.3)
-        #expect(fixture.recorded.count == 1, "a rejected request must not be retried")
+        #expect(fixture.reportedRejections == [.connectionFailed(
+            message: """
+            Connection failed with status: 401 (invalid client sdk key). The client will try again in \
+            1 minute.
+            """,
+            statusCode: 401
+        )])
     }
 
     @Test func truncatesALongResponseBodyInTheErrorMessage() async throws {
-        let (fixture, transport) = makeTransport()
+        let fixture = TransportFixture(path: "client/polling/v1", sleeper: ManualSleeper())
+        let transport = PollingTransport(options: fixture.options, onConfigSet: fixture.onConfigSet)
         defer { transport.close() }
         fixture.enqueue(.json(String(repeating: "x", count: 1000), statusCode: 400))
+        fixture.recordRejections(reportedBy: transport)
 
-        let error = await #expect(throws: ConfigDirectorError.self) {
+        await #expect(throws: RetriedConnectionRejectionError.self) {
             try await transport.connect(context: ConfigDirectorContext(), timeout: 1)
         }
 
-        guard case let .connectionFailed(message, _) = try #require(error) else {
-            Issue.record("expected a connection failure, got \(String(describing: error))")
+        let rejection = try #require(fixture.reportedRejections.first)
+        guard case let .connectionFailed(message, _) = rejection else {
+            Issue.record("expected a connection failure, got \(rejection)")
             return
         }
         #expect(message.contains(String(repeating: "x", count: 200) + "…"))
         #expect(message.contains(String(repeating: "x", count: 201)) == false)
     }
 
-    @Test func rejectsLaterConnectAttemptsAfterAnUnrecoverableFailure() async throws {
-        let (fixture, transport) = makeTransport()
+    @Test func pollsAtOnceForAConnectAfterARejectedPoll() async throws {
+        let fixture = TransportFixture(path: "client/polling/v1", sleeper: ManualSleeper())
+        let transport = PollingTransport(options: fixture.options, onConfigSet: fixture.onConfigSet)
         defer { transport.close() }
         fixture.enqueue(.json("", statusCode: 403), .json(configSetJSON(greeting: "hello")))
-
-        _ = await #expect(throws: ConfigDirectorError.self) {
-            try await transport.connect(context: ConfigDirectorContext(), timeout: 1)
-        }
-        let error = await #expect(throws: ConfigDirectorError.self) {
+        _ = await #expect(throws: RetriedConnectionRejectionError.self) {
             try await transport.connect(context: ConfigDirectorContext(), timeout: 1)
         }
 
-        guard case let .connectionFailed(message, statusCode) = try #require(error) else {
-            Issue.record("expected a connection failure, got \(String(describing: error))")
-            return
-        }
-        #expect(statusCode == 403)
-        #expect(message.contains("unrecoverable"))
-        #expect(fixture.recorded.count == 1)
-        #expect(fixture.received.isEmpty)
+        try await transport.connect(context: ConfigDirectorContext(), timeout: 1)
+
+        #expect(fixture.recorded.count == 2)
+        #expect(fixture.received.map { $0.configs["greeting"]?.value } == ["hello"])
     }
 
     @Test func keepsPollingAfterATransientFailureWithoutThrowing() async throws {

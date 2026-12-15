@@ -4,9 +4,9 @@ import Testing
 
 struct StreamingTransportTests {
     private func makeTransport(
-        retryDelay: @escaping @Sendable (Int) -> TimeInterval = { _ in 0.01 }
+        sleeper: any Sleeper = ShortenedSleeper(longestWait: 0.01)
     ) -> (fixture: TransportFixture, transport: StreamingTransport) {
-        let fixture = TransportFixture(path: "client/sse/v1", retryDelay: retryDelay)
+        let fixture = TransportFixture(path: "client/sse/v1", sleeper: sleeper)
         return (fixture, StreamingTransport(options: fixture.options, onConfigSet: fixture.onConfigSet))
     }
 
@@ -52,23 +52,25 @@ struct StreamingTransportTests {
         #expect(fixture.recorded.count == 1)
     }
 
-    @Test func throwsAndStopsWhenTheServerRejectsTheConnection() async throws {
-        let (fixture, transport) = makeTransport()
+    @Test func throwsARejectionNamingTheStatusAndTheNextWaitWhenTheServerRejectsTheConnection() async throws {
+        let fixture = TransportFixture(
+            path: "client/sse/v1",
+            sleeper: ManualSleeper(),
+            randomFraction: randomFractionOfTheShortestWait
+        )
+        let transport = StreamingTransport(options: fixture.options, onConfigSet: fixture.onConfigSet)
         defer { transport.close() }
         fixture.enqueue(.init(statusCode: 401))
+        fixture.recordRejections(reportedBy: transport)
 
-        let error = await #expect(throws: ConfigDirectorError.self) {
+        await #expect(throws: RetriedConnectionRejectionError.self) {
             try await transport.connect(context: ConfigDirectorContext(), timeout: 1)
         }
 
-        guard case let .connectionFailed(_, statusCode) = try #require(error) else {
-            Issue.record("expected a connection failure, got \(String(describing: error))")
-            return
-        }
-        #expect(statusCode == 401)
-
-        await settle(0.2)
-        #expect(fixture.recorded.count == 1, "a rejected connection must not be retried")
+        #expect(fixture.reportedRejections == [.connectionFailed(
+            message: "Connection failed with status: 401. The client will try again in 30 seconds.",
+            statusCode: 401
+        )])
     }
 
     @Test func retriesAfterATransientFailure() async throws {
@@ -100,7 +102,7 @@ struct StreamingTransportTests {
     }
 
     @Test func returnsWithoutThrowingWhenTheConnectionNeverOpensInTime() async throws {
-        let (fixture, transport) = makeTransport(retryDelay: { _ in 5 })
+        let (fixture, transport) = makeTransport(sleeper: RealTimeSleeper())
         defer { transport.close() }
         fixture.enqueue(.init(statusCode: 500), .init(statusCode: 500))
 
@@ -142,7 +144,7 @@ struct StreamingTransportTests {
     }
 
     @Test func disconnectingStopsTheConnectionFromReconnecting() async throws {
-        let (fixture, transport) = makeTransport(retryDelay: { _ in 0.2 })
+        let (fixture, transport) = makeTransport(sleeper: ShortenedSleeper(longestWait: 0.2))
         defer { transport.close() }
         fixture.enqueue(.init(chunks: [event(configSetJSON(greeting: "first"))]))
 
@@ -183,7 +185,7 @@ struct StreamingTransportTests {
     }
 
     @Test func closingWhileTheConnectionIsPendingStopsReconnecting() async throws {
-        let (fixture, transport) = makeTransport(retryDelay: { _ in 0.1 })
+        let (fixture, transport) = makeTransport(sleeper: ShortenedSleeper(longestWait: 0.1))
         StubURLProtocol.enqueue(Array(repeating: .init(statusCode: 500), count: 20), for: fixture.endpoint)
 
         let connecting = Task { try await transport.connect(context: ConfigDirectorContext(), timeout: 0.5) }

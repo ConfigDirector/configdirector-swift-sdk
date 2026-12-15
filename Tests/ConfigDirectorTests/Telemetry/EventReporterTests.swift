@@ -45,7 +45,7 @@ struct EventReporterTests {
             session: StubURLProtocol.makeSession()
         )
 
-        #expect(await reporter.report(makeReport()) == .succeeded)
+        #expect(await reporter.report(makeReport()) == .accepted)
         #expect(StubURLProtocol.recorded(for: url).count == 1)
     }
 
@@ -82,7 +82,7 @@ struct EventReporterTests {
         let fixture = makeFixture()
         fixture.enqueue(202)
 
-        #expect(await fixture.reporter.report(makeReport(events: 3)) == .succeeded)
+        #expect(await fixture.reporter.report(makeReport(events: 3)) == .accepted)
 
         let request = try #require(fixture.requests.first)
         #expect(request.method == "POST")
@@ -123,7 +123,7 @@ struct EventReporterTests {
             event: .sampled(contextKindSample: "Tenant")
         )])
 
-        #expect(await fixture.reporter.report(report) == .succeeded)
+        #expect(await fixture.reporter.report(report) == .accepted)
 
         let body = try #require(fixture.requests.first?.body)
         let sentReport = try JSONDecoder().decode(TelemetryReport.self, from: Data(body.utf8))
@@ -162,37 +162,74 @@ struct EventReporterTests {
         let fixture = makeFixture()
         fixture.enqueue(202)
 
-        #expect(await fixture.reporter.report(makeReport(events: 0)) == .succeeded)
+        #expect(await fixture.reporter.report(makeReport(events: 0)) == .nothingToReport)
 
         #expect(fixture.requests.isEmpty)
     }
 
-    @Test(arguments: [
-        (500, ReportOutcome.failed),
-        (503, .failed),
-        (429, .failed),
-        (401, .failedFatally),
-        (404, .failedFatally)
-    ])
-    func classifiesTheServerResponse(statusCode: Int, expected: ReportOutcome) async {
+    @Test func aReportAnswered500FailedAnotherWay() async {
         let fixture = makeFixture()
-        fixture.enqueue(statusCode)
+        fixture.enqueue(500)
 
-        #expect(await fixture.reporter.report(makeReport()) == expected)
+        #expect(await fixture.reporter.report(makeReport()) == .anotherFailure)
     }
 
-    @Test func retriesAfterATransientFailureButNotAfterAFatalOne() async {
+    @Test func aReportAnswered503FailedAnotherWay() async {
         let fixture = makeFixture()
-        fixture.enqueue(500, 202)
+        fixture.enqueue(503)
 
-        #expect(await fixture.reporter.report(makeReport()) == .failed)
-        #expect(await fixture.reporter.report(makeReport()) == .succeeded)
-        #expect(fixture.requests.count == 2)
+        #expect(await fixture.reporter.report(makeReport()) == .anotherFailure)
+    }
 
+    @Test func aReportAnswered429FailedAnotherWay() async {
+        let fixture = makeFixture()
+        fixture.enqueue(429)
+
+        #expect(await fixture.reporter.report(makeReport()) == .anotherFailure)
+    }
+
+    @Test func aReportAnswered413FailedAnotherWay() async {
+        let fixture = makeFixture()
+        fixture.enqueue(413)
+
+        #expect(await fixture.reporter.report(makeReport()) == .anotherFailure)
+    }
+
+    @Test func aReportAnswered400IsRejectedNamingTheStatus() async {
+        let fixture = makeFixture()
+        fixture.enqueue(400)
+
+        #expect(await fixture.reporter.report(makeReport()) == .rejected(status: 400))
+    }
+
+    @Test func aReportAnswered401IsRejectedNamingTheStatus() async {
+        let fixture = makeFixture()
         fixture.enqueue(401)
-        #expect(await fixture.reporter.report(makeReport()) == .failedFatally)
-        #expect(await fixture.reporter.report(makeReport()) == .failedFatally)
-        #expect(fixture.requests.count == 3, "nothing is sent after a fatal response")
+
+        #expect(await fixture.reporter.report(makeReport()) == .rejected(status: 401))
+    }
+
+    @Test func aReportAnswered404IsRejectedNamingTheStatus() async {
+        let fixture = makeFixture()
+        fixture.enqueue(404)
+
+        #expect(await fixture.reporter.report(makeReport()) == .rejected(status: 404))
+    }
+
+    @Test func aReportAnswered204IsAccepted() async {
+        let fixture = makeFixture()
+        fixture.enqueue(204)
+
+        #expect(await fixture.reporter.report(makeReport()) == .accepted)
+    }
+
+    @Test func sendsTheNextReportAfterARejectedOne() async {
+        let fixture = makeFixture()
+        fixture.enqueue(401, 202)
+
+        #expect(await fixture.reporter.report(makeReport()) == .rejected(status: 401))
+        #expect(await fixture.reporter.report(makeReport()) == .accepted)
+        #expect(fixture.requests.count == 2)
     }
 
     @Test func sendsNothingOnceClosed() async {
@@ -201,7 +238,7 @@ struct EventReporterTests {
 
         fixture.reporter.close()
 
-        #expect(await fixture.reporter.report(makeReport()) == .failedFatally)
+        #expect(await fixture.reporter.report(makeReport()) == .anotherFailure)
         #expect(fixture.requests.isEmpty)
     }
 }

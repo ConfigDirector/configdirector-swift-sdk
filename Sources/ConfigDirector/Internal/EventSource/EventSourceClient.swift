@@ -13,11 +13,15 @@ final class EventSourceClient: Sendable {
         /// fails is reported by the session without waiting for this.
         var requestTimeout: TimeInterval = 86400
 
+        var onOpen: @Sendable () -> Void = {}
+
         var shouldReconnect: @Sendable (EventSourceReconnectionState) -> Bool = { _ in true }
 
         var reconnectDelay: @Sendable (EventSourceReconnectionState) -> TimeInterval = {
             $0.serverReconnectionTime
         }
+
+        var sleeper: any Sleeper = RealTimeSleeper()
     }
 
     enum Event: Sendable {
@@ -124,7 +128,8 @@ final class EventSourceClient: Sendable {
             }
 
             do {
-                try await Task.sleep(seconds: min(delay, Self.allowedReconnectDelay.upperBound))
+                let wait = min(delay, Self.allowedReconnectDelay.upperBound)
+                try await configuration.sleeper.sleep(seconds: wait)
             } catch {
                 break
             }
@@ -168,6 +173,7 @@ final class EventSourceClient: Sendable {
         }
 
         setReadyState(.open)
+        configuration.onOpen()
         continuation.yield(.open)
 
         var parser = EventSourceParser()

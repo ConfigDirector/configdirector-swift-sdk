@@ -1,9 +1,17 @@
 import Foundation
 
 final class StreamingTransport: Transport {
+    private final class Connection: Sendable {
+        let established = ConnectionGate()
+        let applicationAskedForTheNextRequest = Locked(true)
+    }
+
     private struct State {
         var eventSource: EventSourceClient?
+        var connection: Connection?
         var isClosed = false
+        var rejectionsInARow = 0
+        var reportConnectionRejection: ConnectionRejectionHandler?
     }
 
     private let options: TransportOptions
@@ -22,23 +30,17 @@ final class StreamingTransport: Transport {
         timeout: TimeInterval,
         reason _: ConnectReason
     ) async throws {
-        let connected = ConnectionGate()
+        let connection = Connection()
         var configuration = EventSourceClient.Configuration(url: url)
         configuration.method = "POST"
         configuration.headers = ["Content-Type": "application/json"]
         configuration.body = try options.payload(for: context)
-        configuration.shouldReconnect = { [weak self] in
-            self?.shouldReconnect($0, connected) ?? false
-        }
-        configuration.reconnectDelay = { [options] in
-            let delay = options.retryDelay($0.attempt)
-            let message = "[StreamingTransport] Scheduling reconnect attempt #\($0.attempt) in \(delay)s."
-            if $0.attempt <= 5 {
-                options.logger.info(message)
-            } else {
-                options.logger.warn(message)
-            }
-            return delay
+        configuration.sleeper = options.sleeper
+        configuration.onOpen = { [weak self] in self?.connectionOpened(connection) }
+        configuration.shouldReconnect = { [weak self] _ in self != nil }
+        configuration.reconnectDelay = { [weak self] reconnection in
+            self?.waitBeforeTheNextAttempt(after: reconnection, on: connection)
+                ?? reconnection.serverReconnectionTime
         }
 
         let eventSource = EventSourceClient(configuration: configuration, session: options.session)
@@ -46,6 +48,7 @@ final class StreamingTransport: Transport {
             guard !state.isClosed else { return (true, nil) }
             let previous = state.eventSource
             state.eventSource = eventSource
+            state.connection = connection
             return (false, previous)
         }
         previous?.close()
@@ -54,11 +57,15 @@ final class StreamingTransport: Transport {
         let events = eventSource.start()
         Task { [weak self] in
             for await event in events {
-                self?.handle(event, connected)
+                self?.handle(event)
             }
         }
 
-        try await connected.wait(timeout: timeout)
+        try await connection.established.wait(timeout: timeout)
+    }
+
+    func reportConnectionRejections(to report: @escaping ConnectionRejectionHandler) {
+        state.withLock { $0.reportConnectionRejection = report }
     }
 
     func disconnect() {
@@ -74,31 +81,79 @@ final class StreamingTransport: Transport {
         state.exchange(\.eventSource, with: nil)?.close()
     }
 
-    private func handle(_ event: EventSourceClient.Event, _ connected: ConnectionGate) {
+    private func connectionOpened(_ connection: Connection) {
+        options.logger.debug("[StreamingTransport] Connected")
+        state.withLock { state in
+            guard state.connection === connection else { return }
+            state.rejectionsInARow = 0
+        }
+        connection.applicationAskedForTheNextRequest.withLock { $0 = false }
+        connection.established.settle()
+    }
+
+    private func handle(_ event: EventSourceClient.Event) {
         switch event {
-        case .open:
-            options.logger.debug("[StreamingTransport] Connected")
-            connected.settle()
         case let .message(message):
             dispatch(message.data)
         case let .error(error):
             options.logger.debug("[StreamingTransport] Error", error: error)
-        case .comment:
+        case .open, .comment:
             break
         }
     }
 
-    private func shouldReconnect(
-        _ reconnection: EventSourceReconnectionState,
-        _ connected: ConnectionGate
-    ) -> Bool {
-        guard reconnection.statusCode?.isFatalHTTPStatus == true else { return true }
-
-        let error = Self.fatalError(reconnection)
-        if !connected.settle(.failure(error)) {
-            options.logger.error("[StreamingTransport] \(error.localizedDescription)")
+    private func waitBeforeTheNextAttempt(
+        after reconnection: EventSourceReconnectionState,
+        on connection: Connection
+    ) -> TimeInterval {
+        let applicationAskedForTheRequest = connection.applicationAskedForTheNextRequest
+            .exchange(\.self, with: false)
+        let randomFraction = options.randomFraction()
+        let retryOfTheCurrentConnection = state.withLock { state -> RetryOfTheCurrentConnection? in
+            guard state.connection === connection else { return nil }
+            let retry = RetryOfAFailedRequest.afterAFailedRequest(
+                requestRejected: reconnection.statusCode?.isRejectionStatus == true,
+                rejectionsInARowBefore: state.rejectionsInARow,
+                failedAttemptsInARow: reconnection.attempt,
+                applicationAskedForTheRequest: applicationAskedForTheRequest,
+                randomFraction: randomFraction
+            )
+            state.rejectionsInARow = retry.rejectionsInARow
+            return RetryOfTheCurrentConnection(
+                retry: retry,
+                reportRejection: state.reportConnectionRejection
+            )
         }
-        return false
+        guard let retryOfTheCurrentConnection else { return reconnection.serverReconnectionTime }
+
+        let retry = retryOfTheCurrentConnection.retry
+        let status = reconnection.statusCode.map(String.init) ?? "unknown"
+        switch retry.kind {
+        case .rejectionReportedInFull:
+            retryOfTheCurrentConnection.reportRejection?(.connectionFailed(
+                message: """
+                Connection failed with status: \(status). The client will try again in \
+                \(waitInWords(retry.wait)).
+                """,
+                statusCode: reconnection.statusCode
+            ))
+            connection.established.settle(.failure(RetriedConnectionRejectionError()))
+        case .rejectionLoggedAsAWarning:
+            options.logger.warn("""
+            [StreamingTransport] Connection failed with status: \(status) again. The client will try \
+            again in \(waitInWords(retry.wait)).
+            """)
+        case .anotherFailure:
+            let message = """
+            [StreamingTransport] Scheduling reconnect attempt #\(reconnection.attempt) in \(retry.wait)s.
+            """
+            if reconnection.attempt <= 5 {
+                options.logger.info(message)
+            } else {
+                options.logger.warn(message)
+            }
+        }
+        return retry.wait
     }
 
     private func dispatch(_ data: String) {
@@ -112,16 +167,9 @@ final class StreamingTransport: Transport {
             )
         }
     }
+}
 
-    private static func fatalError(_ reconnection: EventSourceReconnectionState) -> ConfigDirectorError {
-        let status = reconnection.statusCode.map(String.init) ?? "unknown"
-        let errorLine = reconnection.error.map { " Error: \($0)." } ?? ""
-        return .connectionFailed(
-            message: """
-            Connection failed with status: \(status).\(errorLine) This is an unrecoverable error, \
-            will not attempt to reconnect.
-            """,
-            statusCode: reconnection.statusCode
-        )
-    }
+private struct RetryOfTheCurrentConnection {
+    var retry: RetryOfAFailedRequest
+    var reportRejection: ConnectionRejectionHandler?
 }

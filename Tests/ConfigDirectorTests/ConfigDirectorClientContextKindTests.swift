@@ -129,7 +129,7 @@ struct ConfigDirectorClientContextKindTests {
         #expect(client.context == nil)
     }
 
-    @Test func keepsThePreviousContextWhenTheConnectionAfterAnIgnoredContextFails() async throws {
+    @Test func takesOnNoContextWhenTheConnectionAfterAnIgnoredContextIsRejected() async throws {
         let fixture = ClientFixture()
         fixture.serveStream(servedConfigSet)
         fixture.rejectStream(statusCode: 401)
@@ -140,6 +140,6 @@ struct ConfigDirectorClientContextKindTests {
         await client.updateContext(contextWithAnInvalidContextKind)
 
         #expect(fixture.streamRequests.map(\.givenContextFieldNames) == [["id"], []])
-        #expect(client.context == userContext)
+        #expect(client.context == nil)
     }
 }

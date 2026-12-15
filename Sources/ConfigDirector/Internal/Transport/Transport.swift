@@ -2,6 +2,8 @@ import Foundation
 
 typealias ConfigSetHandler = @Sendable (ConfigSet) -> Void
 
+typealias ConnectionRejectionHandler = @Sendable (ConfigDirectorError) -> Void
+
 typealias TransportFactory = @Sendable (
     LiveConnectionMode,
     TransportOptions,
@@ -16,18 +18,8 @@ struct TransportOptions: Sendable {
     var logger: any ConfigDirectorLogger
     var pollingInterval: TimeInterval
     var session: URLSession = .shared
-
-    var retryDelay: @Sendable (Int) -> TimeInterval = TransportOptions.exponentialRetryDelay
-
-    /// 2^9 seconds is a little over 8 minutes, which caps the backoff to under 10.
-    private static let maxExponentialDelay = 9
-
-    /// Half of each delay is fixed and the other half is random, so that every client that lost the
-    /// same server does not come back at the same instant.
-    static let exponentialRetryDelay: @Sendable (Int) -> TimeInterval = { attempt in
-        let ceiling = pow(2, TimeInterval(min(attempt, maxExponentialDelay)))
-        return ceiling / 2 + TimeInterval.random(in: 0 ... ceiling / 2)
-    }
+    var sleeper: any Sleeper = RealTimeSleeper()
+    var randomFraction: @Sendable () -> Double = { Double.random(in: 0 ..< 1) }
 
     func endpoint(_ path: String) -> URL {
         baseURL.appendingPathComponent(path)
@@ -74,13 +66,9 @@ extension JSONEncoder {
 /// Retrieves config state from the ConfigDirector server and hands each set it receives to the
 /// handler it was created with.
 protocol Transport: Sendable {
-    /// Connects using `context`, returning once the connection is established or once `timeout`
-    /// elapses. `reason` is what prompted the client to connect.
-    ///
-    /// Returning does not imply config state was received; that arrives on the handler. Throws
-    /// ``ConfigDirectorError/connectionFailed(message:statusCode:)`` when the connection fails in a
-    /// way that retrying cannot fix.
     func connect(context: ConfigDirectorContext, timeout: TimeInterval, reason: ConnectReason) async throws
+
+    func reportConnectionRejections(to report: @escaping ConnectionRejectionHandler)
 
     /// Drops the connection without releasing the transport. It can be reconnected by calling
     /// ``connect(context:timeout:reason:)`` again.
@@ -90,11 +78,4 @@ protocol Transport: Sendable {
     func close()
 }
 
-extension Int {
-    /// Whether an HTTP status means the request itself is wrong, an invalid SDK key for instance, so
-    /// retrying it would fail the same way. A 429 is the exception: the request is fine, there were
-    /// just too many of them, so retrying later is expected to succeed.
-    var isFatalHTTPStatus: Bool {
-        (400 ..< 500).contains(self) && self != 429
-    }
-}
+struct RetriedConnectionRejectionError: Error {}

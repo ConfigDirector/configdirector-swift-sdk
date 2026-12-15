@@ -282,6 +282,8 @@ private final class InMemoryTransport: Transport {
         }
     }
 
+    func reportConnectionRejections(to _: @escaping ConnectionRejectionHandler) {}
+
     func disconnect() {
         endAttempts()
     }

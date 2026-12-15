@@ -17,7 +17,7 @@ public final class ConfigDirectorClient: Sendable {
     private struct ConnectionState {
         var isInitializing = false
         var isClosed = false
-        var hasConnected = false
+        var hasStartedConnecting = false
         var isPausedWhileBackgrounded = false
     }
 
@@ -132,6 +132,9 @@ public final class ConfigDirectorClient: Sendable {
         self.lifecycle = components.lifecycle
 
         self.lifecycle.start { [weak self] phase in self?.appDidEnter(phase) }
+        transport.reportConnectionRejections { [weak self] rejection in
+            self?.reportRejectedConnection(rejection)
+        }
     }
 
     /// The context the client is currently evaluating configs against, or `nil` when there is none,
@@ -139,7 +142,7 @@ public final class ConfigDirectorClient: Sendable {
     /// ignored.
     ///
     /// This does not change the moment ``updateContext(_:)`` is called: configs are evaluated against
-    /// the previous context until the underlying connection succeeds or times out.
+    /// the previous context until the underlying connection succeeds, times out, or is rejected.
     public var context: ConfigDirectorContext? {
         store.context
     }
@@ -156,8 +159,8 @@ public final class ConfigDirectorClient: Sendable {
     ///
     /// It is `false` on creation, becomes `true` when ``initialize(context:)`` is called on a
     /// client that has never received config state, stays `true` through timeouts and retries, and
-    /// becomes `false` when the first config state arrives, when an unrecoverable connection error
-    /// stops the retries, or on ``close()``. ``updateContext(_:)`` and ``resumeNetwork()`` never
+    /// becomes `false` when the first config state arrives, when ConfigDirector rejects the
+    /// connection, or on ``close()``. ``updateContext(_:)`` and ``resumeNetwork()`` never
     /// set it, and it stays `true` while the client serves the values kept on the device from an
     /// earlier launch.
     public var isInitializing: Bool {
@@ -200,9 +203,11 @@ public final class ConfigDirectorClient: Sendable {
     /// ``values(for:default:)``, or, on a launch after one that received config state for the same
     /// context, the value kept on the device; see ``ConfigDirectorClientOptions/caching``.
     ///
-    /// If the connection fails or is interrupted by a transient error the client keeps trying to
-    /// connect. If it fails with a persistent error, such as an invalid SDK key, the client stops
-    /// trying and logs an error.
+    /// If the connection fails or is interrupted the client keeps trying to connect. When
+    /// ConfigDirector rejects the connection, as it does for an SDK key it does not accept, this
+    /// returns without waiting for the timeout and the client logs an error that names the status and
+    /// when it will try again. The client keeps trying on its own, first within a minute, then at
+    /// growing waits of up to an hour, and becomes ready once a connection is accepted.
     ///
     /// A context with an invalid ``ConfigDirectorContext/kind``, or with an
     /// ``ConfigDirectorContext/id``, ``ConfigDirectorContext/name`` or ``ConfigDirectorContext/traits``
@@ -316,6 +321,8 @@ public final class ConfigDirectorClient: Sendable {
                 timeout: timeout,
                 reason: reason
             )
+        } catch is RetriedConnectionRejectionError {
+            return
         } catch {
             connectionState.withLock { $0.isInitializing = false }
             store.abandonConnect()
@@ -323,7 +330,7 @@ public final class ConfigDirectorClient: Sendable {
             return
         }
 
-        connectionState.withLock { $0.hasConnected = true }
+        connectionState.withLock { $0.hasStartedConnecting = true }
         store.applyPendingContext()
 
         let remaining = timeout - (ProcessInfo.processInfo.systemUptime - startedAt)
@@ -333,12 +340,20 @@ public final class ConfigDirectorClient: Sendable {
 
         guard store.isReady else {
             logger.warn("""
-            Timed out waiting for \(reason) after \(timeout)s. The client will keep retrying as long \
-            as no fatal errors are detected. Configs return their default value until the connection \
-            succeeds.
+            Timed out waiting for \(reason) after \(timeout)s. The client will continue to retry. \
+            Configs will return the default value until the connection succeeds.
             """)
             return
         }
+    }
+
+    private func reportRejectedConnection(_ rejection: ConfigDirectorError) {
+        connectionState.withLock { state in
+            state.isInitializing = false
+            state.hasStartedConnecting = true
+        }
+        store.applyPendingContext()
+        logger.error("The connection was rejected", error: rejection)
     }
 
     private func appDidEnter(_ phase: AppLifecyclePhase) {
@@ -347,7 +362,9 @@ public final class ConfigDirectorClient: Sendable {
             Task { [telemetry] in await telemetry.flush() }
 
             let shouldPause = connectionState.withLock { state -> Bool in
-                guard !state.isClosed, state.hasConnected, pausesWhileBackgrounded else { return false }
+                guard !state.isClosed, state.hasStartedConnecting, pausesWhileBackgrounded else {
+                    return false
+                }
                 state.isPausedWhileBackgrounded = true
                 return true
             }

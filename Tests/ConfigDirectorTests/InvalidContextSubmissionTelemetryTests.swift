@@ -1,8 +1,43 @@
-import ConfigDirector
+@testable import ConfigDirector
 import Foundation
 import Testing
 
 struct InvalidContextSubmissionTelemetryTests {
+    private struct TransportFailingItsSecondConnect: Transport {
+        let inner: any Transport
+        let connects = Locked(0)
+
+        func connect(
+            context: ConfigDirectorContext,
+            timeout: TimeInterval,
+            reason: ConnectReason
+        ) async throws {
+            let connect = connects.withLock { connects in
+                connects += 1
+                return connects
+            }
+            guard connect != 2 else {
+                throw ConfigDirectorError.connectionFailed(
+                    message: "The test failed this connect.",
+                    statusCode: nil
+                )
+            }
+            try await inner.connect(context: context, timeout: timeout, reason: reason)
+        }
+
+        func reportConnectionRejections(to report: @escaping ConnectionRejectionHandler) {
+            inner.reportConnectionRejections(to: report)
+        }
+
+        func disconnect() {
+            inner.disconnect()
+        }
+
+        func close() {
+            inner.close()
+        }
+    }
+
     private func reportedInvalidContextSubmissionCount(_ fixture: ClientFixture) -> Int {
         fixture.telemetryReports().flatMap(\.aggregatedEvents.invalidContext).map(\.count).reduce(0, +)
     }
@@ -105,7 +140,9 @@ struct InvalidContextSubmissionTelemetryTests {
             for: fixture.streamURL
         )
         fixture.serveStream(servedConfigSet)
-        let client = try fixture.makeClient(makeTransport: transportRetrying(after: 0.01))
+        let client = try fixture.makeClient(
+            makeTransport: transportWaiting(on: ShortenedSleeper(longestWait: 0.01))
+        )
         defer { client.close() }
 
         await client.initialize(context: contextWithAnInvalidContextKind)
@@ -167,9 +204,18 @@ struct InvalidContextSubmissionTelemetryTests {
     @Test func reportsTwoContextsOverTheIDLimitAsOneSubmissionWhenTheFirstConnectionFails() async throws {
         let fixture = ClientFixture()
         fixture.serveStream(servedConfigSet)
-        fixture.rejectStream(statusCode: 401)
         fixture.serveStream(servedConfigSet)
-        let client = try fixture.makeClient(telemetryFlushInterval: 60)
+        let client = try fixture.makeClient(
+            telemetryFlushInterval: 60,
+            makeTransport: { mode, options, onConfigSet in
+                let inner = ConfigDirectorClient.makeTransport(
+                    mode: mode,
+                    options: options,
+                    onConfigSet: onConfigSet
+                )
+                return TransportFailingItsSecondConnect(inner: inner)
+            }
+        )
         defer { client.close() }
         await client.initialize(context: ConfigDirectorContext(id: "42"))
 

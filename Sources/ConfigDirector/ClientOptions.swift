@@ -41,8 +41,9 @@ public struct ConnectionOptions: Sendable {
 
     /// How long to wait for initialization and context updates.
     ///
-    /// The operation may still succeed after it times out, as long as no unrecoverable errors are
-    /// encountered: streaming keeps reconnecting, and polling tries again on ``pollingInterval``.
+    /// The operation may still succeed after it times out: streaming keeps reconnecting, and polling
+    /// tries again on ``pollingInterval``. When ConfigDirector rejects the connection, the operation
+    /// returns without waiting for the timeout, and the client keeps trying on its own.
     public var timeout: TimeInterval
 
     /// The base URL of the ConfigDirector SDK server. Set this only when routing through a proxy.

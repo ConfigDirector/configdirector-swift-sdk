@@ -182,7 +182,7 @@ struct TrackedEventTelemetryTests {
         #expect(fixture.telemetryRequests.isEmpty)
     }
 
-    @Test func sendsNothingForAnEventTrackedAfterTelemetryStoppedOnAFatalResponse() async throws {
+    @Test func sendsNothingForAnEventTrackedDuringThePauseAfterARejectedReport() async throws {
         let fixture = ClientFixture(telemetryStatus: 401)
         let client = try fixture.makeClient()
         defer { client.close() }
