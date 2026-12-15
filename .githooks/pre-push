@@ -59,6 +59,26 @@ for tool in swift xcodebuild swiftformat swiftlint; do
     fi
 done
 
+require_the_version_ci_lints_with() {
+    tool=$1
+    pin_name=$2
+    installed_version=$3
+    ci_version=$(sed -n "s/^ *$pin_name: *//p" .github/workflows/ci.yml)
+    if [ -z "$ci_version" ]; then
+        echo "pre-push: $pin_name was not found in .github/workflows/ci.yml." >&2
+        exit 1
+    fi
+    if [ "$installed_version" != "$ci_version" ]; then
+        echo "pre-push: CI lints with $tool $ci_version, but $tool on PATH is $installed_version." >&2
+        echo "  Install $tool $ci_version, or move CI to $installed_version as CONTRIBUTING.md describes." >&2
+        echo "  Or bypass with: git push --no-verify" >&2
+        exit 1
+    fi
+}
+
+require_the_version_ci_lints_with swiftformat SWIFTFORMAT_VERSION "$(swiftformat --version)"
+require_the_version_ci_lints_with swiftlint SWIFTLINT_VERSION "$(swiftlint version)"
+
 if [ -t 1 ]; then
     bold=$(printf '\033[1m')
     red=$(printf '\033[31m')

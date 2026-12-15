@@ -140,6 +140,14 @@ The cheap checks run first, so an unformatted file fails in seconds instead of a
 matrix. It needs SwiftLint and SwiftFormat on `PATH` and refuses to run without them, rather than
 silently skipping a check CI will fail on.
 
+CI lints with fixed versions, set with their SHA-256 checksums in the `env` of the Lint job in
+[ci.yml](.github/workflows/ci.yml), so a new SwiftFormat or SwiftLint release cannot fail a push on
+its own. Another version can flag code CI accepts or miss what CI flags, so the hook refuses to run
+when `swiftformat --version` or `swiftlint version` differs from those pins. Homebrew installs only
+the newest release; when it moves past a pin, move CI to that release by changing the version and
+its checksum together, taking the checksum from the release's asset on GitHub, and fix what the new
+release reports in the same change.
+
 The documentation job is the odd one out: `xcodebuild docbuild` exits 0 even when a `` ``Symbol`` ``
 link in a doc comment resolves to nothing — it renders the link as plain text and ships a page that
 is quietly wrong. DocC records it only in a diagnostics file, so

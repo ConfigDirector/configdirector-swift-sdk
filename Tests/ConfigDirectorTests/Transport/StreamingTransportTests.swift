@@ -52,7 +52,7 @@ struct StreamingTransportTests {
         #expect(fixture.recorded.count == 1)
     }
 
-    @Test func throwsARejectionNamingTheStatusAndTheNextWaitWhenTheServerRejectsTheConnection() async throws {
+    @Test func throwsARejectionNamingTheStatusAndTheNextWaitWhenTheServerRejectsTheConnection() async {
         let fixture = TransportFixture(
             path: "client/sse/v1",
             sleeper: ManualSleeper(),

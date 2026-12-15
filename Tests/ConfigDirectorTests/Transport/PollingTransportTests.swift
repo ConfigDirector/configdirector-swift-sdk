@@ -77,7 +77,7 @@ struct PollingTransportTests {
         #expect(fixture.recorded.last?.payload?.lastUpdateTimestamp == nil)
     }
 
-    @Test func throwsARejectionNamingTheStatusTheAnswerAndTheNextWait() async throws {
+    @Test func throwsARejectionNamingTheStatusTheAnswerAndTheNextWait() async {
         let fixture = TransportFixture(
             path: "client/polling/v1",
             sleeper: ManualSleeper(),
