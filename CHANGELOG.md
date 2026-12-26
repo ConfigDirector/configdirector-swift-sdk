@@ -8,6 +8,14 @@ version can be tagged. See [Releasing](CONTRIBUTING.md#releasing).
 
 ## [Unreleased]
 
+### Changed
+
+- `EvaluationReason` gains `prerequisiteNotMet`: a config's not-met value was returned because the
+  context does not meet the config's prerequisites. Only server SDKs report it, and this SDK reports
+  `foundMatch` for every value ConfigDirector evaluated for it, but a `switch` over every
+  `EvaluationReason` needs a case for it. The Swift OpenFeature provider 1.5.0 and 1.6.0 have such
+  a `switch` and do not compile against this version, so upgrade the provider along with the SDK.
+
 ## [1.13.0] - 2026-12-15
 
 ### Changed
