@@ -8,6 +8,8 @@ version can be tagged. See [Releasing](CONTRIBUTING.md#releasing).
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-30
+
 ### Changed
 
 - `EvaluationReason` gains `prerequisiteNotMet`: a config's not-met value was returned because the
